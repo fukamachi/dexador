@@ -46,6 +46,17 @@
         thereis (let ((v (uiop:getenv name)))
                   (and v (plusp (length v)) v))))
 
+(defun make-environment-proxy (https http all)
+  (unless all
+    (cond
+      ((and https (null http))
+       (setf http https))
+      ((and http (null https))
+       (setf https http))))
+  (remove nil (list (and https (cons "https" https))
+                    (and http (cons "http" http))
+                    (and all (cons "*" all)))))
+
 (defun environment-proxy ()
   "The proxies given by the environment: an alist mapping \"https\"/\"http\"/\"*\" to proxy
 URLs, in this order, or NIL."
@@ -58,9 +69,7 @@ URLs, in this order, or NIL."
                   (and (not (getenv-nonempty "REQUEST_METHOD"))
                        (getenv-nonempty "HTTP_PROXY"))))
         (all (getenv-nonempty "all_proxy" "ALL_PROXY")))
-    (remove nil (list (and https (cons "https" https))
-                      (and http (cons "http" http))
-                      (and all (cons "*" all))))))
+    (make-environment-proxy https http all)))
 
 (defvar *environment-proxy* (environment-proxy)
   "The proxies per scheme, used while *DEFAULT-PROXY* has its value from the environment.")
@@ -80,7 +89,8 @@ URLs, in this order, or NIL."
  to proxy URLs. Honors *NO-PROXY*. A proxy URL may carry credentials as user:pass@host and
  may use the socks5:// scheme.
  Defaults to a URL from the environment variable https_proxy, http_proxy or all_proxy if
- not on Windows. Unless this value is changed, each scheme uses its own variable.
+ not on Windows. Unless this value is changed, each scheme uses its own variable. If only
+ one scheme-specific variable is set, it is used for both schemes.
  An empty variable is treated as not set, and HTTP_PROXY is ignored in a CGI program.
  A saved image reads the variables again when it starts, unless the value was changed
  before the image was saved. On implementations other than SBCL, only an executable
