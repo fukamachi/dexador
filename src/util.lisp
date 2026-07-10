@@ -19,9 +19,13 @@
            :*verbose*
            :*default-proxy*
            :*no-proxy*
+           :*use-system-proxy*
+           :*use-default-credentials*
+           :*winhttp-autologon-policy*
            :resolve-proxy
            :host-bypassed-p
            :strip-ipv6-brackets
+           :format-host-port
            :*not-verify-ssl*
            :defun-speedy
            :defun-careful
@@ -60,22 +64,22 @@
 (defun environment-proxy ()
   "The proxies given by the environment: an alist mapping \"https\"/\"http\"/\"*\" to proxy
 URLs, in this order, or NIL."
-  #+windows nil
-  #-windows
-  (let ((https (getenv-nonempty "https_proxy" "HTTPS_PROXY"))
-        ;; A CGI server sets HTTP_PROXY from the Proxy header of a request
-        ;; ("httpoxy"), so it is not trusted in a CGI program.
-        (http (or (getenv-nonempty "http_proxy")
-                  (and (not (getenv-nonempty "REQUEST_METHOD"))
-                       (getenv-nonempty "HTTP_PROXY"))))
+  ;; A CGI server sets HTTP_PROXY from the Proxy header of a request
+  ;; ("httpoxy"), so it is not trusted in a CGI program. The names of
+  ;; environment variables have no case on Windows, so neither is http_proxy.
+  (let ((cgi (getenv-nonempty "REQUEST_METHOD"))
+        (https (getenv-nonempty "https_proxy" "HTTPS_PROXY"))
         (all (getenv-nonempty "all_proxy" "ALL_PROXY")))
-    (make-environment-proxy https http all)))
+    (make-environment-proxy https
+                            (or #-windows (getenv-nonempty "http_proxy")
+                                (and (not cgi)
+                                     (getenv-nonempty "HTTP_PROXY")))
+                            all)))
 
 (defvar *environment-proxy* (environment-proxy)
   "The proxies per scheme, used while *DEFAULT-PROXY* has its value from the environment.")
 
-;; The tests replace this function. On Windows SBCL would derive from its body
-;; that it returns only NIL, and signal an error for the replacement's value.
+;; The tests replace this function.
 (declaim (notinline proxy-from-environment))
 (defun proxy-from-environment ()
   (cdr (first (environment-proxy))))
@@ -88,13 +92,37 @@ URLs, in this order, or NIL."
  for every scheme, or an alist mapping \"http\"/\"https\"/\"scheme://host\"/\"*\" (or \"all\")
  to proxy URLs. Honors *NO-PROXY*. A proxy URL may carry credentials as user:pass@host and
  may use the socks5:// scheme.
- Defaults to a URL from the environment variable https_proxy, http_proxy or all_proxy if
- not on Windows. Unless this value is changed, each scheme uses its own variable. If only
- one scheme-specific variable is set, it is used for both schemes.
+ Defaults to a URL from the environment variable https_proxy, http_proxy or all_proxy.
+ Unless this value is changed, each scheme uses its own variable. If only one
+ scheme-specific variable is set, it is used for both schemes.
  An empty variable is treated as not set, and HTTP_PROXY is ignored in a CGI program.
  A saved image reads the variables again when it starts, unless the value was changed
  before the image was saved. On implementations other than SBCL, only an executable
  built with UIOP or ASDF does.")
+
+(defvar *use-system-proxy* t
+  "Windows/WinHTTP backend only: when T (default) and no proxy is given explicitly
+(via :PROXY or *DEFAULT-PROXY*), requests use the system proxy configuration --
+per-user WinINet settings (registry / Internet Options), PAC scripts and WPAD
+auto-discovery. Set to NIL to always connect directly unless a proxy is given.
+This is a behavior change from older Dexador releases, which always connected
+directly on Windows.")
+
+(defvar *use-default-credentials* t
+  "Windows/WinHTTP backend only: when T (default), Negotiate (Kerberos) and NTLM
+challenges from servers and proxies are answered with the logged-on user's
+credentials (single sign-on) when no explicit credentials were given. The hosts
+that receive those credentials are controlled by *WINHTTP-AUTOLOGON-POLICY*
+(default :MEDIUM = intranet zone only). Set to NIL to never send them.")
+
+(defvar *winhttp-autologon-policy* :medium
+  "Windows/WinHTTP backend only: when *USE-DEFAULT-CREDENTIALS* is true, which
+hosts may receive the logged-on credentials for Negotiate/NTLM.
+  :MEDIUM — intranet zone only (WinHTTP default; safe for corporate SSO)
+  :LOW    — any host (unsafe: any WWW-Authenticate: NTLM challenger can solicit
+            a Type 3 / relay; use only in controlled environments)
+  :HIGH   — never (same as *USE-DEFAULT-CREDENTIALS* = NIL)
+Ignored when *USE-DEFAULT-CREDENTIALS* is NIL (always treated as :HIGH).")
 
 (defvar *no-proxy-from-environment* (getenv-nonempty "no_proxy" "NO_PROXY")
   "The value *NO-PROXY* last got from the environment.")
@@ -136,6 +164,13 @@ The same goes for *NO-PROXY*."
             (subseq host 1 close)
             host))
       host))
+
+(defun format-host-port (host port)
+  "HOST:PORT, with IPv6 hosts in RFC 2732 brackets: \"[::1]:8080\"."
+  (let ((host (strip-ipv6-brackets host)))
+    (if (find #\: host)
+        (format nil "[~A]:~A" host port)
+        (format nil "~A:~A" host port))))
 (defun parse-ip-address (string)
   "Parse an IPv4 or IPv6 literal into (VALUES address-integer total-bits),
 or NIL when STRING is not an IP literal."

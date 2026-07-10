@@ -511,9 +511,13 @@ names the Lisp condition)."
              (restart-case
                  (let* ((con-uri (quri:uri (or proxy uri)))
                         ;; usocket wants a bare IPv6 address, not the RFC 2732 "[::1]" URL form.
+                        ;; SBCL on Windows: usocket's connect deadline machinery signals a
+                        ;; spurious EINTR, so don't pass :timeout there.
                         (connection (usocket:socket-connect (strip-ipv6-brackets (uri-host con-uri))
                                                             (uri-port con-uri)
-                                                            #-(or ecl clasp clisp allegro) :timeout #-(or ecl clasp clisp allegro) connect-timeout
+                                                            #-(or ecl clasp clisp allegro (and sbcl win32)) :timeout
+                                                            #-(or ecl clasp clisp allegro (and sbcl win32))
+                                                            connect-timeout
                                                             :element-type '(unsigned-byte 8)))
                         (stream
                           (usocket:socket-stream connection))
