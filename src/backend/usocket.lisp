@@ -23,7 +23,8 @@
   (:import-from :dexador.error
                 :http-request-failed
                 :http-request-not-found
-                :socks5-proxy-request-failed)
+                :socks5-proxy-request-failed
+                :http-proxy-connect-failed)
   (:import-from :usocket
                 :socket-connect
                 :socket-stream)
@@ -31,6 +32,7 @@
                 :make-http-response
                 :make-parser
                 :http-status
+                :http-status-text
                 :http-headers)
   (:import-from :fast-io
                 :make-output-buffer
@@ -309,7 +311,24 @@ keeping the auth scheme so the output is still useful for debugging."
                   (write-connect-header uri version buffer proxy-auth))))
     (write-sequence header stream)
     (force-output stream)
-    (read-until-crlf*2 stream)
+    (let* ((http (make-http-response))
+           (parser (make-parser http))
+           (status 0))
+      (funcall parser (read-until-crlf*2 stream))
+      (setq status (or (http-status http) 0))
+      ;; Only a 2xx answer opens the tunnel (RFC 9110 section 9.3.6). Anything
+      ;; else is the proxy's own response, which must not reach the TLS handshake.
+      (unless (<= 200 status 299)
+        (close stream :abort t)
+        (error 'http-proxy-connect-failed
+               :status status
+               ;; fast-http keeps the CR that ends the status line.
+               :reason (let ((text (http-status-text http)))
+                         (and text (string-trim '(#\Space #\Tab #\Return) text)))
+               :headers (http-headers http)
+               :body nil
+               :uri uri
+               :method :connect)))
     stream))
 
 (defun make-proxy-authorization (uri)

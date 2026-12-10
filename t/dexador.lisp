@@ -24,6 +24,63 @@
          (dex:clear-connection-pool)
          ,@body))))
 
+;;; A loopback server on raw usocket sockets, for tests that need exact
+;;; control over the bytes on the wire.
+
+(defun crlf-text (&rest lines)
+  "LINES joined with CRLF, followed by an empty line (end of a head)."
+  (format nil "~{~A~C~C~}~C~C"
+          (loop for l in lines collect l collect #\Return collect #\Newline)
+          #\Return #\Newline))
+
+(defun read-request-head (stream)
+  "Octets up to CRLFCRLF as a string, or NIL at EOF."
+  (let ((out (make-string-output-stream))
+        (tail '()))
+    (loop for b = (read-byte stream nil nil)
+          do (unless b (return-from read-request-head nil))
+             (write-char (code-char b) out)
+             (setf tail (last (append tail (list b)) 4))
+             (when (equal tail '(13 10 13 10))
+               (return (get-output-stream-string out))))))
+
+(defun call-with-raw-server (respond fn)
+  "Run a loopback server. RESPOND is called with each request head and the
+connection number, and returns a response string, :SILENT (say nothing
+for 3 seconds) or :CLOSE (hang up). FN is called with the port and a cons
+whose car is the request log, newest first, as (connection-number . head)."
+  (let* ((server (usocket:socket-listen "127.0.0.1" 0
+                                        :reuse-address t
+                                        :element-type '(unsigned-byte 8)))
+         (port (usocket:get-local-port server))
+         (log (list nil))
+         (n 0)
+         (acceptor
+           (bt:make-thread
+            (lambda ()
+              (ignore-errors
+               (loop
+                 (let ((client (usocket:socket-accept server))
+                       (conn (incf n)))
+                   (bt:make-thread
+                    (lambda ()
+                      (ignore-errors
+                       (unwind-protect
+                            (let ((s (usocket:socket-stream client)))
+                              (loop for head = (read-request-head s)
+                                    while head
+                                    do (push (cons conn head) (car log))
+                                       (let ((answer (funcall respond head conn)))
+                                         (case answer
+                                           (:silent (sleep 3) (return))
+                                           (:close (return))
+                                           (t (write-sequence (babel:string-to-octets answer) s)
+                                              (finish-output s))))))
+                         (usocket:socket-close client))))))))))))
+    (unwind-protect (funcall fn port log)
+      (usocket:socket-close server)
+      (ignore-errors (bt:destroy-thread acceptor)))))
+
 (deftest normal-case-tests
   (testing-app ("normal case")
       (lambda (env)
@@ -154,6 +211,32 @@
               (dex:get "https://www.facebookcorewwwi.onion/" :proxy proxy)
             (declare (ignore body))
             (ok (eql code 200)))))))
+
+(deftest proxy-connect-refused-tests
+  #+windows
+  (skip "Skipped proxy tests on Windows")
+  #-windows
+  (dolist (status '("502 Bad Gateway" "407 Proxy Authentication Required"))
+    (testing (format nil "the proxy answers CONNECT with ~A" status)
+      (call-with-raw-server
+       (lambda (head conn)
+         (declare (ignore head conn))
+         (concatenate 'string
+                      (crlf-text (format nil "HTTP/1.1 ~A" status)
+                                 "Content-Length: 4")
+                      "nope"))
+       (lambda (port log)
+         (let ((c (handler-case
+                      (dex:get "https://origin.test/"
+                               :proxy (format nil "http://127.0.0.1:~D" port)
+                               :use-connection-pool nil)
+                    (error (e) e))))
+           (ok (typep c 'dex:http-proxy-connect-failed)
+               (format nil "~A: ~A" (type-of c) c))
+           (when (typep c 'dex:http-proxy-connect-failed)
+             (ok (= (parse-integer status :junk-allowed t) (dex:response-status c)))
+             (ok (equal (subseq status 4) (dex:proxy-connect-reason c))))
+           (ok (search "CONNECT origin.test:443" (cdr (first (car log)))))))))))
 
 (deftest redirection-tests
   (testing-app ("redirection")
