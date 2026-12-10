@@ -304,6 +304,17 @@ keeping the auth scheme so the output is still useful for debugging."
          buffer)
         (fast-write-sequence +crlf+ buffer)))))
 
+(defun read-timeout-condition-p (condition)
+  "True when CONDITION is a read timeout: usocket's, SBCL's IO-TIMEOUT, or
+one that cl+ssl's Lisp BIO caught and reported as an SSL error (its message
+names the Lisp condition)."
+  (or (typep condition 'usocket:timeout-error)
+      #+sbcl (typep condition 'sb-sys:io-timeout)
+      (let ((text (ignore-errors (princ-to-string condition))))
+        (and text
+             (search "TIMEOUT in the Lisp BIO" text :test #'char-equal)
+             t))))
+
 (defun make-connect-stream (uri version stream &optional proxy-auth)
   (let ((header (with-fast-output (buffer)
                   (write-connect-header uri version buffer proxy-auth))))
@@ -661,8 +672,14 @@ keeping the auth scheme so the output is still useful for debugging."
                                              ;; This solves https://github.com/fukamachi/dexador/issues/137 issue.
                                              (not http-request-failed))
                                          (lambda (e)
-                                           (declare (ignorable e))
-                                           (maybe-try-again-without-reusing-stream))))
+                                           (if (read-timeout-condition-p e)
+                                               ;; A read timeout means a slow server, not a stale
+                                               ;; keep-alive connection: resending would double
+                                               ;; both the wait and the request.
+                                               (when (open-stream-p stream)
+                                                 (close stream :abort t)
+                                                 (setf stream nil))
+                                               (maybe-try-again-without-reusing-stream)))))
                           ,@body)
                       (retry-request () :report "Retry the same request."
                         (return-from request (apply #'request uri args)))
