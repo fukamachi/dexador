@@ -5,6 +5,7 @@
                 :fundamental-input-stream
                 :stream-read-byte
                 :stream-read-sequence
+                :stream-listen
                 :stream-element-type
                 :open-stream-p)
   (:import-from :alexandria
@@ -127,3 +128,22 @@ keep-alive-stream), and should handle clean-up of it"
 (defmethod close ((stream keep-alive-stream) &key abort)
   (funcall (close-action stream) (keep-alive-stream-stream stream) abort)
   (setf (keep-alive-stream-stream stream) nil))
+
+(defmethod stream-listen ((stream keep-alive-stream))
+  "True when an octet of the body is already on the wire.
+   NIL once END octets were read or the stream is closed."
+  (let ((underlying-stream (keep-alive-stream-stream stream)))
+    (and underlying-stream
+         (plusp (keep-alive-stream-end stream))
+         (listen underlying-stream)
+         t)))
+
+(defmethod stream-listen ((stream keep-alive-chunked-stream))
+  "True when the current chunk has unread octets in chunga's buffer.
+   Never refills: chunga's own LISTEN reads the next chunk's size line,
+   which blocks until the server sends it."
+  (let ((chunked-stream (chunga-stream stream)))
+    (and (keep-alive-stream-stream stream)
+         (chunga:chunked-stream-input-chunking-p chunked-stream)
+         (chunga::chunked-input-available-p chunked-stream)
+         t)))

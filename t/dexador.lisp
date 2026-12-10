@@ -831,3 +831,90 @@
             (ok (= call 5)))
           (ok (signals (dex:get (localhost "/"))
                        'dex:http-request-failed)))))))
+
+;;; LISTEN on keep-alive body streams. WIRE-STREAM holds the octets the
+;;; server has sent so far; a read past them would block on a socket, so
+;;; it signals WOULD-BLOCK instead.
+
+(define-condition would-block (error) ())
+
+(defclass wire-stream (trivial-gray-streams:fundamental-binary-input-stream)
+  ((octets :initarg :octets :accessor wire-octets)
+   (pos :initform 0 :accessor wire-pos)
+   (closed :initform nil :accessor wire-closed)))
+
+(defun make-wire (string)
+  (make-instance 'wire-stream :octets (babel:string-to-octets string)))
+
+(defun wire-send (wire string)
+  (setf (wire-octets wire)
+        (concatenate '(vector (unsigned-byte 8))
+                     (wire-octets wire) (babel:string-to-octets string))))
+
+(defmethod stream-element-type ((stream wire-stream)) '(unsigned-byte 8))
+
+(defmethod open-stream-p ((stream wire-stream)) (not (wire-closed stream)))
+
+(defmethod close ((stream wire-stream) &key abort)
+  (declare (ignore abort))
+  (setf (wire-closed stream) t))
+
+(defmethod trivial-gray-streams:stream-listen ((stream wire-stream))
+  (< (wire-pos stream) (length (wire-octets stream))))
+
+(defmethod trivial-gray-streams:stream-read-byte ((stream wire-stream))
+  (unless (< (wire-pos stream) (length (wire-octets stream)))
+    (error 'would-block))
+  (prog1 (aref (wire-octets stream) (wire-pos stream))
+    (incf (wire-pos stream))))
+
+(defmethod trivial-gray-streams:stream-read-sequence ((stream wire-stream) seq start end &key)
+  (loop for i from start below end
+        do (setf (elt seq i) (read-byte stream))
+        finally (return end)))
+
+(defun read-string (stream n)
+  (let ((buf (make-array n :element-type '(unsigned-byte 8))))
+    (babel:octets-to-string buf :end (read-sequence buf stream))))
+
+(deftest keep-alive-stream-listen
+  (testing "Content-Length body"
+    (let* ((wire (make-wire "hello"))
+           (body (dexador.keep-alive-stream:make-keep-alive-stream wire :end 10)))
+      (ok (listen body) "octets on the wire")
+      (ok (equal "hello" (read-string body 5)))
+      (ok (not (listen body)) "server holds back the rest")
+      (wire-send wire "world")
+      (ok (listen body))
+      (ok (equal "world" (read-string body 5)))
+      (ok (not (listen body)) "false after END octets")))
+  (testing "chunked body"
+    (let* ((crlf (format nil "~C~C" #\Return #\Newline))
+           (wire (make-wire (format nil "5~Ahello~A" crlf crlf)))
+           (body (dexador.backend.usocket::convert-body
+                  wire nil nil nil t t nil t
+                  #'dexador.keep-alive-stream:keep-alive-stream-close-underlying-stream)))
+      ;; LISTEN only sees chunga's buffer: true once a read parsed the chunk.
+      (ok (eql (char-code #\h) (read-byte body)))
+      (ok (listen body) "rest of the chunk is buffered")
+      (ok (equal "ello" (read-string body 4)))
+      (ok (not (handler-case (listen body)
+                 (would-block () :blocked)))
+          "server holds back the next chunk: false, no read")
+      (wire-send wire (format nil "5~Aworld~A0~A~A" crlf crlf crlf crlf))
+      (ok (equal "world" (read-string body 5)))
+      (ok (eql :eof (read-byte body nil :eof)))
+      (ok (not (listen body)) "false at EOF")))
+  (testing "chunked body without keep-alive"
+    (let* ((crlf (format nil "~C~C" #\Return #\Newline))
+           (wire (make-wire (format nil "2~Ahi~A" crlf crlf)))
+           (body (dexador.backend.usocket::convert-body
+                  wire nil nil nil t t nil nil
+                  #'dexador.keep-alive-stream:keep-alive-stream-close-underlying-stream)))
+      (ok (equal "hi" (read-string body 2)))
+      (ok (not (handler-case (listen body)
+                 (would-block () :blocked)))
+          "false, no read")
+      (wire-send wire (format nil "0~A~A" crlf crlf))
+      (ok (eql :eof (read-byte body nil :eof)))
+      (ok (wire-closed wire) "connection closed at EOF"))))
