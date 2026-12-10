@@ -175,7 +175,8 @@
         (fast-write-sequence buf headers-data))
       (funcall parser buf))
     (unless header-finished-p
-      (error "maybe invalid header"))
+      ;; The connection was closed before the end of the response head.
+      (error 'end-of-file :stream stream))
     (cond
       ((not read-body)
        (setq body stream))
