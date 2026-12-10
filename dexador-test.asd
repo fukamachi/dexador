@@ -15,4 +15,6 @@
   :components ((:module "t"
                 :components
                 ((:file "dexador"))))
-  :perform (test-op (op c) (symbol-call '#:rove '#:run c)))
+  :perform (test-op (op c)
+             (unless (symbol-call '#:rove '#:run c)
+               (error "Tests failed"))))
