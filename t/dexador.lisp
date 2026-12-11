@@ -815,6 +815,32 @@ whose car is the request log, newest first, as (connection-number . head)."
           (assert-pool-items-count-is 0))))))
 
 
+(deftest read-timeout-on-a-reused-connection
+  #+windows
+  (skip "Skipped on Windows")
+  #-windows
+  (testing "a read timeout on a pooled connection does not resend the request"
+    (call-with-raw-server
+     (lambda (head conn)
+       (declare (ignore conn))
+       (if (search "/slow" head)
+           :silent
+           (concatenate 'string (crlf-text "HTTP/1.1 200 OK" "Content-Length: 2") "ok")))
+     (lambda (port log)
+       (let ((dex:*connection-pool* (dex:make-connection-pool))
+             (base (format nil "http://127.0.0.1:~D" port)))
+         (ok (equal "ok" (dex:get (format nil "~A/" base) :read-timeout 1 :force-string t)))
+         (let* ((start (get-internal-real-time))
+                (c (handler-case (dex:get (format nil "~A/slow" base) :read-timeout 1)
+                     (error (e) e)))
+                (secs (/ (- (get-internal-real-time) start) internal-time-units-per-second))
+                (slow (count-if (lambda (e) (search "/slow" (cdr e))) (car log))))
+           (ok (typep c 'error) (format nil "~A" (type-of c)))
+           (ok (< secs 1.8) (format nil "after ~,1F s" secs))
+           (ok (= 1 (length (remove-duplicates (mapcar #'car (car log)))))
+               "/slow went out on the pooled connection")
+           (ok (= 1 slow) (format nil "/slow sent ~D time(s)" slow))))))))
+
 (deftest deflate-compression-tests
   (testing-app ("deflate compression")
       (lambda (env)
