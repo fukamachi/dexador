@@ -65,6 +65,7 @@ jobs:
           install: >-
             mingw-w64-ucrt-x86_64-openssl
             mingw-w64-ucrt-x86_64-roswell
+            git
       - name: Install Roswell
         env:
           LISP: ${{ matrix.lisp }}
@@ -73,6 +74,10 @@ jobs:
           curl -L https://raw.githubusercontent.com/roswell/roswell/master/scripts/install-for-ci.sh | sh
       - name: Install Ultralisp
         run: ros -e '(ql-dist:install-dist "http://dist.ultralisp.org/" :prompt nil)'
+      - name: "TEMP: use cl+ssl with the OpenSSL 4 Windows DLL names"
+        run: |
+          git clone --depth 1 -b windows-openssl-4-dll-names https://github.com/fukamachi/cl-plus-ssl.git cl-plus-ssl
+          ros -e '(ql:quickload :cl+ssl)' -e '(print (asdf:system-source-directory :cl+ssl))' -e '(print (cl+ssl::compat-openssl-version))'
       - name: Load Dexador
         run: |
           ros -e '(handler-bind ((error (lambda (e) (uiop:print-condition-backtrace e) (uiop:quit -1)))) (ql:quickload :dexador))'
