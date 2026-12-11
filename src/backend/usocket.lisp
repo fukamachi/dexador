@@ -258,17 +258,16 @@ keeping the auth scheme so the output is still useful for debugging."
 (defun convert-body (body content-encoding content-type content-length chunkedp force-binary force-string keep-alive-p on-close)
   (when (streamp body)
     (cond
-      ((and keep-alive-p chunkedp)
+      ;; Chunked bodies get a KEEP-ALIVE-CHUNKED-STREAM with or without
+      ;; keep-alive: its LISTEN does not block (chunga's reads the next
+      ;; chunk header). Without keep-alive ON-CLOSE closes the connection.
+      (chunkedp
        (setf body (make-keep-alive-stream body :chunked-stream
                                           (let ((chunked-stream (chunga:make-chunked-stream body)))
                                             (setf (chunga:chunked-stream-input-chunking-p chunked-stream) t)
                                             chunked-stream) :on-close-or-eof on-close)))
       ((and keep-alive-p content-length)
-       (setf body (make-keep-alive-stream body :end content-length :on-close-or-eof on-close)))
-      (chunkedp
-       (let ((chunked-stream (chunga:make-chunked-stream body)))
-         (setf (chunga:chunked-stream-input-chunking-p chunked-stream) t)
-         (setf body chunked-stream)))))
+       (setf body (make-keep-alive-stream body :end content-length :on-close-or-eof on-close)))))
   (let ((body (decompress-body content-encoding body)))
     (if force-binary
         body
