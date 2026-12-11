@@ -239,6 +239,32 @@ whose car is the request log, newest first, as (connection-number . head)."
             (declare (ignore body))
             (ok (eql code 200)))))))
 
+(deftest proxy-connect-refused-tests
+  #+windows
+  (skip "Skipped proxy tests on Windows")
+  #-windows
+  (dolist (status '("502 Bad Gateway" "407 Proxy Authentication Required"))
+    (testing (format nil "the proxy answers CONNECT with ~A" status)
+      (call-with-raw-server
+       (lambda (head conn)
+         (declare (ignore head conn))
+         (concatenate 'string
+                      (crlf-text (format nil "HTTP/1.1 ~A" status)
+                                 "Content-Length: 4")
+                      "nope"))
+       (lambda (port log)
+         (let ((c (handler-case
+                      (dex:get "https://origin.test/"
+                               :proxy (format nil "http://127.0.0.1:~D" port)
+                               :use-connection-pool nil)
+                    (error (e) e))))
+           (ok (typep c 'dex:http-proxy-connect-failed)
+               (format nil "~A: ~A" (type-of c) c))
+           (when (typep c 'dex:http-proxy-connect-failed)
+             (ok (= (parse-integer status :junk-allowed t) (dex:response-status c)))
+             (ok (equal (subseq status 4) (dex:proxy-connect-reason c))))
+           (ok (search "CONNECT origin.test:443" (cdr (first (car log)))))))))))
+
 (deftest redirection-tests
   (testing-app ("redirection")
       (lambda (env)

@@ -44,7 +44,9 @@
            :request-method
 
            ;; Proxy errors
-           :socks5-proxy-request-failed))
+           :socks5-proxy-request-failed
+           :http-proxy-connect-failed
+           :proxy-connect-reason))
 (in-package :dexador.error)
 
 (define-condition http-request-failed (error)
@@ -129,4 +131,17 @@
              (with-slots (uri reason) condition
                (format stream "An HTTP request to ~S via SOCKS5 has failed (reason=~S)."
                        (quri:render-uri uri)
+                       reason)))))
+
+(define-condition http-proxy-connect-failed (http-request-failed)
+  ((reason :initarg :reason
+           :initform nil
+           :reader proxy-connect-reason))
+  (:documentation "An HTTP proxy answered CONNECT with a status other than 2xx.
+RESPONSE-STATUS and RESPONSE-HEADERS are the proxy's; no TLS handshake was started.")
+  (:report (lambda (condition stream)
+             (with-slots (uri status reason) condition
+               (format stream "The HTTP proxy refused CONNECT to ~A (status=~D~@[ ~A~])."
+                       (quri:uri-authority uri)
+                       status
                        reason)))))
