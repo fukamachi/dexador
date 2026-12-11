@@ -484,6 +484,30 @@ whose car is the request log, newest first, as (connection-number . head)."
         (ok (equal body
                    (format nil "\"Within a couple weeks of learning Lisp I found programming in any other language unbearably constraining.\" -- Paul Graham, Road to Lisp~%")))))))
 
+(deftest content-type-header-tests
+  (flet ((post-and-get-head (headers)
+           (call-with-raw-server
+            (lambda (head conn)
+              (declare (ignore head conn))
+              (concatenate 'string
+                           (crlf-text "HTTP/1.1 200 OK" "Content-Length: 2" "Connection: close")
+                           "ok"))
+            (lambda (port log)
+              (dex:post (format nil "http://127.0.0.1:~D/post" port)
+                        :content (babel:string-to-octets "raw bytes")
+                        :headers headers
+                        :use-connection-pool nil :keep-alive nil)
+              (cdr (first (car log)))))))
+    (testing "a Content-Type header with a NIL value: the body goes out without one"
+      (let ((head (post-and-get-head '(("content-type" . nil)))))
+        (ok (and head (not (search "content-type" head :test #'char-equal)))
+            (format nil "request head: ~S" head))
+        (ok (and head (search "Content-Length: 9" head :test #'char-equal)))))
+    (testing "a Content-Type shorter than \"multipart/\""
+      (let ((head (post-and-get-head '(("content-type" . "text/xml")))))
+        (ok (and head (search "Content-Type: text/xml" head :test #'char-equal))
+            (format nil "request head: ~S" head))))))
+
 (deftest http-request-failed-tests
   (testing-app ("HTTP request failed")
       (lambda (env)

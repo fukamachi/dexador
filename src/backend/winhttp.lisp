@@ -118,7 +118,11 @@
   (let* ((uri (quri:uri uri))
          (content-type
            (find :content-type headers :key #'car :test #'string-equal))
+         ;; A Content-Type header with a NIL value: send the body without one.
+         (no-content-type (and content-type (null (cdr content-type))))
          (multipart-p (or (and content-type
+                               (stringp (cdr content-type))
+                               (<= 10 (length (cdr content-type)))
                                (string= (cdr content-type) "multipart/" :end1 10))
                           (and (null (cdr content-type))
                                (consp content)
@@ -131,8 +135,12 @@
            (cdr (find :user-agent headers :key #'car :test #'string-equal))))
     (multiple-value-bind (content detected-content-type)
         (convert-content content multipart-p form-urlencoded-p (cdr content-type))
+      (when no-content-type
+        (setf headers (remove content-type headers :test #'eq))
+        (unless (or multipart-p form-urlencoded-p)
+          (setf detected-content-type nil)))
       (when detected-content-type
-        (if content-type
+        (if (and content-type (not no-content-type))
             (setf (cdr (assoc :content-type headers :test #'string-equal)) detected-content-type)
             (setf headers (append `(("Content-Type" . ,detected-content-type)) headers))))
 
