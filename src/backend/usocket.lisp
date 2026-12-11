@@ -556,7 +556,10 @@ keeping the auth scheme so the output is still useful for debugging."
                               (null (cdr content-length)))))
            (first-line-data
              (with-fast-output (buffer)
-               (write-first-line method uri version buffer)))
+               (write-first-line method uri version buffer
+                                 ;; Absolute-form to an HTTP proxy (RFC 9112 section 3.2.2).
+                                 ;; HTTPS goes through a CONNECT tunnel instead.
+                                 (and proxy (string= (uri-scheme uri) "http")))))
            (headers-data
              (flet ((write-header* (name value)
                       (let ((header (assoc name headers :test #'string-equal)))
@@ -762,7 +765,8 @@ keeping the auth scheme so the output is still useful for debugging."
                               (setq uri (merge-uris location-uri uri))
                               (setq first-line-data
                                     (with-fast-output (buffer)
-                                      (write-first-line method uri version buffer)))
+                                      (write-first-line method uri version buffer
+                                                        (and proxy (string= (uri-scheme uri) "http")))))
                               (when cookie-jar
                                 ;; Rebuild cookie-headers.
                                 (setq cookie-headers (build-cookie-headers uri cookie-jar)))

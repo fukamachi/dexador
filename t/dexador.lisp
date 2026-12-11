@@ -69,7 +69,9 @@
   (skip "Skipped proxy tests on Windows")
   #-windows
   (testing-app ("proxy (http) case")
-      ; proxy behavior is same as direct connection if http
+      ;; The app plays the proxy: it echoes the Host header and the request
+      ;; target, which is in absolute-form for a request to a proxy
+      ;; (RFC 9112 section 3.2.2).
       (lambda (env)
         (let ((body (format nil "~A~%~A"
                             (gethash "host" (getf env :headers))
@@ -81,7 +83,19 @@
                    :headers '((:x-foo . "ppp"))
                    :proxy (localhost))
         (ok (eql code 200))
-        (ok (equal body (format nil "lisp.org~%/foo")))))
+        (ok (equal body (format nil "lisp.org~%http://lisp.org/foo")))))
+    (testing "GET with a port and a query"
+      (multiple-value-bind (body code)
+          (dex:get "http://lisp.org:8080/foo?a=1&b=2"
+                   :proxy (localhost))
+        (ok (eql code 200))
+        (ok (equal (subseq body (1+ (position #\Newline body)))
+                   "http://lisp.org:8080/foo?a=1&b=2"))))
+    (testing "a direct request keeps the origin-form"
+      (multiple-value-bind (body code)
+          (dex:get (localhost "/foo?a=1"))
+        (ok (eql code 200))
+        (ok (equal (subseq body (1+ (position #\Newline body))) "/foo?a=1"))))
     (testing "HEAD"
       (multiple-value-bind (body code)
           (dex:head "http://lisp.org/foo"
@@ -93,13 +107,13 @@
           (dex:put "http://lisp.org/foo"
                    :proxy (localhost))
         (ok (eql code 200))
-        (ok (equal body (format nil "lisp.org~%/foo")))))
+        (ok (equal body (format nil "lisp.org~%http://lisp.org/foo")))))
     (testing "DELETE"
       (multiple-value-bind (body code)
           (dex:delete "http://lisp.org/foo"
                       :proxy (localhost))
         (ok (eql code 200))
-        (ok (equal body (format nil "lisp.org~%/foo")))))))
+        (ok (equal body (format nil "lisp.org~%http://lisp.org/foo")))))))
 
 (deftest proxy-socks5-tests
   #+windows

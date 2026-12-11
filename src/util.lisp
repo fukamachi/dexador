@@ -95,9 +95,18 @@
 
 (defparameter *header-buffer* nil)
 
-(defun write-first-line (method uri version &optional (buffer *header-buffer*))
+(defun write-first-line (method uri version &optional (buffer *header-buffer*) absolute-form)
+  "Write the request line. When ABSOLUTE-FORM is true, the request target is
+written as scheme://host[:port]/path?query (without userinfo), as a request
+to an HTTP proxy requires (RFC 9112 section 3.2.2)."
   (fast-write-sequence (ascii-string-to-octets (string method)) buffer)
   (fast-write-byte #.(char-code #\Space) buffer)
+  (when absolute-form
+    (fast-write-sequence (ascii-string-to-octets
+                          (format nil "~(~A~)://~A"
+                                  (quri:uri-scheme uri)
+                                  (quri:uri-authority (quri:copy-uri uri :userinfo nil))))
+                         buffer))
   (fast-write-sequence (ascii-string-to-octets
                          (format nil "~A~:[~;~:*?~A~]"
                                  (or (uri-path uri) "/")
