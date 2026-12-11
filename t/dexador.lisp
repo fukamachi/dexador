@@ -51,6 +51,19 @@
         (ok (eql code 200))
         (ok (equal body "/foo"))))))
 
+(deftest host-header-tests
+  (testing-app ("Host header")
+      (lambda (env)
+        (let ((host (gethash "host" (getf env :headers))))
+          `(200 (:content-length ,(length host)) (,host))))
+    (testing "userinfo in the URI is not sent in the Host header"
+      (let ((uri (quri:uri (localhost "/"))))
+        (setf (quri:uri-userinfo uri) "user:pass")
+        (multiple-value-bind (body code)
+            (dex:get uri)
+          (ok (eql code 200))
+          (ok (equal body (quri:uri-authority (quri:uri (localhost "/"))))))))))
+
 (deftest proxy-http-tests
   #+windows
   (skip "Skipped proxy tests on Windows")

@@ -567,7 +567,8 @@ keeping the auth scheme so the output is still useful for debugging."
                       (values)))
                (with-header-output (buffer)
                  (write-header* :user-agent #.*default-user-agent*)
-                 (write-header* :host (uri-authority uri))
+                 ;; RFC 9110 section 7.2: Host is host[:port], without userinfo.
+                 (write-header* :host (uri-authority (quri:copy-uri uri :userinfo nil)))
                  (write-header* :accept "*/*")
                  (cond
                    ((and keep-alive
