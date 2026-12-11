@@ -71,17 +71,8 @@ jobs:
           ROSWELL_INSTALL_DIR: /c/roswell
         run: |
           curl -L https://raw.githubusercontent.com/roswell/roswell/master/scripts/install-for-ci.sh | sh
-      - name: Fix ASDF source registry for UCRT64
-        run: |
-          uname -s
-          conf="$(cygpath -u "$LOCALAPPDATA")/config/common-lisp/source-registry.conf.d/ci.conf"
-          echo "before:"; cat "$conf" || true
-          printf '(:tree "%s/")\n(:tree "%s/")\n' "$(cygpath -m "$GITHUB_WORKSPACE")" "$(cygpath -m "$HOME/lisp")" > "$conf"
-          cat "$conf"
       - name: Install Ultralisp
         run: ros -e '(ql-dist:install-dist "http://dist.ultralisp.org/" :prompt nil)'
-      - name: Show where dexador is loaded from
-        run: ros -e '(print (asdf:system-source-directory :dexador))'
       - name: Load Dexador
         run: |
           ros -e '(handler-bind ((error (lambda (e) (uiop:print-condition-backtrace e) (uiop:quit -1)))) (ql:quickload :dexador))'
