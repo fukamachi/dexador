@@ -415,6 +415,8 @@ The winhttp backend is covered by dexador-integration-test instead."
     (ok (dexador.util:host-bypassed-p "::1" "0:0:0:0:0:0:0:1") "IPv6 compared numerically")
     (ok (dexador.util:host-bypassed-p "fd12:3456::1" "fd00::/8"))
     (ng (dexador.util:host-bypassed-p "2001:db8::1" "fd00::/8"))
+    (ok (dexador.util:host-bypassed-p "::1" "::/127") "network written as the unspecified address")
+    (ok (dexador.util:host-bypassed-p "2001:db8::1" "::/0"))
     (ng (dexador.util:host-bypassed-p "127.0.0.1" "::1") "no cross-family match"))
   (testing "resolve-proxy honors no-proxy (bypass yields NIL)"
     (let ((dexador.util:*no-proxy* "internal.example.com"))
