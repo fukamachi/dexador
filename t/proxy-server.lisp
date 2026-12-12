@@ -32,6 +32,7 @@
   port
   tag
   basic-auth
+  (stopping nil)
   (requests nil)
   (lock (bt2:make-lock :name "test proxy lock")))
 
@@ -198,17 +199,26 @@ BASIC-AUTH is an optional (\"user\" . \"pass\") cons the proxy requires."
                                          (error () (return)))
                    while client-socket
                    do (unwind-protect
-                          (handler-case
-                              (handle-connection proxy (usocket:socket-stream client-socket))
-                            (error (e)
-                              (warn "test proxy error: ~A" e)))
+                          (if (test-proxy-stopping proxy)
+                              (return)
+                              (handler-case
+                                  (handle-connection proxy (usocket:socket-stream client-socket))
+                                (error (e)
+                                  (warn "test proxy error: ~A" e))))
                         (ignore-errors (usocket:socket-close client-socket)))))
            :name "test proxy acceptor"))
     proxy))
 
 (defun stop-test-proxy (proxy)
-  (ignore-errors (usocket:socket-close (test-proxy-socket proxy)))
+  ;; Closing a listening socket does not wake a thread blocked in accept()
+  ;; on Linux, so wake the acceptor with a connection before joining it.
+  (setf (test-proxy-stopping proxy) t)
+  (ignore-errors
+   (usocket:socket-close
+    (usocket:socket-connect "127.0.0.1" (test-proxy-port proxy)
+                            :element-type '(unsigned-byte 8))))
   (ignore-errors (bt2:join-thread (test-proxy-thread proxy)))
+  (ignore-errors (usocket:socket-close (test-proxy-socket proxy)))
   (values))
 
 (defmacro with-test-proxy ((var &rest args &key basic-auth tag) &body body)
