@@ -33,6 +33,7 @@ jobs:
     name: ${{ matrix.lisp }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         lisp: [sbcl-bin]
         os: [ubuntu-latest, macOS-latest]
@@ -45,18 +46,20 @@ jobs:
       - name: Start test proxies
         run: |
           pip install mitmproxy
+          # Start one instance and wait for it to write the CA before starting
+          # the others: instances started together each generate their own CA.
           mitmdump --mode regular --listen-host 127.0.0.1 --listen-port 3128 \
             -s .github/mitmproxy-addon.py \
             --set upstream_cert=false --set connection_strategy=lazy -q &
-          mitmdump --mode regular --listen-host 127.0.0.1 --listen-port 3129 \
-            -s .github/mitmproxy-addon.py --proxyauth dexador:test \
-            --set upstream_cert=false --set connection_strategy=lazy -q &
-          mitmdump --mode socks5  --listen-host 127.0.0.1 --listen-port 3130 -s .github/mitmproxy-addon.py -q &
           for _ in $(seq 1 30); do
             test -f "$HOME/.mitmproxy/mitmproxy-ca-cert.pem" && break
             sleep 1
           done
           test -f "$HOME/.mitmproxy/mitmproxy-ca-cert.pem"
+          mitmdump --mode regular --listen-host 127.0.0.1 --listen-port 3129 \
+            -s .github/mitmproxy-addon.py --proxyauth dexador:test \
+            --set upstream_cert=false --set connection_strategy=lazy -q &
+          mitmdump --mode socks5  --listen-host 127.0.0.1 --listen-port 3130 -s .github/mitmproxy-addon.py -q &
           echo "DEXADOR_TEST_PROXY_CA=$HOME/.mitmproxy/mitmproxy-ca-cert.pem" >> "$GITHUB_ENV"
       - name: Install Roswell
         env:
@@ -125,14 +128,16 @@ jobs:
                     '--proxyauth','dexador:test')
           $socks = @('--mode','socks5','--listen-host','127.0.0.1',
                      '--listen-port','3130','-s','.github/mitmproxy-addon.py','-q')
+          # Start one instance and wait for it to write the CA before starting
+          # the others: instances started together each generate their own CA.
           Start-Process mitmdump -ArgumentList ($plain + $tls + @('-q'))
-          Start-Process mitmdump -ArgumentList ($auth + $tls + @('-q'))
-          Start-Process mitmdump -ArgumentList $socks
           $cert = "$env:USERPROFILE\.mitmproxy\mitmproxy-ca-cert.cer"
           for ($i = 0; $i -lt 30 -and !(Test-Path $cert); $i++) {
             Start-Sleep 1
           }
           if (!(Test-Path $cert)) { throw "mitmproxy CA was not generated" }
+          Start-Process mitmdump -ArgumentList ($auth + $tls + @('-q'))
+          Start-Process mitmdump -ArgumentList $socks
           # Trust the generated CA: certificate store for winhttp, env var for cl+ssl.
           certutil -addstore -f Root $cert
           $ca = "$env:USERPROFILE\.mitmproxy\mitmproxy-ca-cert.pem"
