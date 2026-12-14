@@ -470,10 +470,11 @@ names the Lisp condition)."
                             force-binary
                             force-string
                             want-stream
-                            (proxy *default-proxy*)
+                            ((:proxy proxy-arg) *default-proxy*)
                             (insecure *not-verify-ssl*)
                             ca-path
                             &aux
+                            (proxy (resolve-proxy uri proxy-arg))
                             (proxy-uri (and proxy (quri:uri proxy)))
                             (original-user-supplied-stream stream)
                             (user-supplied-stream (if (usocket-wrapped-stream-p stream) (usocket-wrapped-stream-stream stream) stream)))
@@ -485,9 +486,14 @@ names the Lisp condition)."
   (labels ((make-new-connection (uri)
              (restart-case
                  (let* ((con-uri (quri:uri (or proxy uri)))
-                        (connection (usocket:socket-connect (uri-host con-uri)
+                        ;; usocket wants a bare IPv6 address, not the RFC 2732 "[::1]" URL form.
+                        ;; SBCL on Windows: usocket's connect deadline machinery signals a
+                        ;; spurious EINTR, so don't pass :timeout there.
+                        (connection (usocket:socket-connect (strip-ipv6-brackets (uri-host con-uri))
                                                             (uri-port con-uri)
-                                                            #-(or ecl clasp clisp allegro) :timeout #-(or ecl clasp clisp allegro) connect-timeout
+                                                            #-(or ecl clasp clisp allegro (and sbcl win32)) :timeout
+                                                            #-(or ecl clasp clisp allegro (and sbcl win32))
+                                                            connect-timeout
                                                             :element-type '(unsigned-byte 8)))
                         (stream
                           (usocket:socket-stream connection))
