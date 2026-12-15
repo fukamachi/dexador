@@ -1007,7 +1007,6 @@ whose car is the request log, newest first, as (connection-number . head)."
           (ok (signals (dex:get (localhost "/"))
                        'dex:http-request-failed)))))))
 ;;;; Request transport ownership, without sockets or TLS.
-;;;; These call the usocket backend directly, which is not loaded on Windows.
 
 (define-condition abandoned-request (serious-condition) ())
 (define-condition abandoned-stream-close-error (error) ())
