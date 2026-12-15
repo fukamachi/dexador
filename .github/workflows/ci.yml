@@ -60,12 +60,12 @@ jobs:
       - name: Set up MSYS2
         uses: msys2/setup-msys2@v2
         with:
+          msystem: UCRT64
           update: true
-          install: mingw-w64-x86_64-openssl
+          install: mingw-w64-ucrt-x86_64-roswell
       - name: Install Roswell
         env:
           LISP: ${{ matrix.lisp }}
-          ROSWELL_INSTALL_DIR: /c/roswell
         run: |
           curl -L https://raw.githubusercontent.com/roswell/roswell/master/scripts/install-for-ci.sh | sh
       - name: Install Ultralisp
@@ -75,4 +75,4 @@ jobs:
           ros -e '(handler-bind ((error (lambda (e) (uiop:print-condition-backtrace e) (uiop:quit -1)))) (ql:quickload :dexador))'
       - name: Run tests
         run: |
-          ros -e '(handler-bind ((error (lambda (e) (uiop:print-condition-backtrace e) (uiop:quit -1)))) (ql:quickload :dexador-test))' -e '(or (rove:run :dexador-test) (uiop:quit -1))'
+          ros -e '(push :hunchentoot-no-ssl *features*)' -e '(handler-bind ((error (lambda (e) (uiop:print-condition-backtrace e) (uiop:quit -1)))) (ql:quickload :dexador-test))' -e '(or (rove:run :dexador-test) (uiop:quit -1))'
