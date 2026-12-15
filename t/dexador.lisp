@@ -534,9 +534,6 @@ whose car is the request log, newest first, as (connection-number . head)."
                    "0"))))))
 
 (deftest connection-closed-before-response-tests
-  #+windows
-  (skip "Skipped on Windows")
-  #-windows
   (testing "the server reads the request and closes the connection"
     (call-with-raw-server
      (lambda (head conn)
