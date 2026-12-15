@@ -1007,6 +1007,7 @@ whose car is the request log, newest first, as (connection-number . head)."
           (ok (signals (dex:get (localhost "/"))
                        'dex:http-request-failed)))))))
 ;;;; Request transport ownership, without sockets or TLS.
+;;;; These call the usocket backend directly, which is not loaded on Windows.
 
 (define-condition abandoned-request (serious-condition) ())
 (define-condition abandoned-stream-close-error (error) ())
@@ -1088,12 +1089,14 @@ whose car is the request log, newest first, as (connection-number . head)."
      (unwind-protect (progn ,@body)
        (dexador.connection-cache:clear-connection-pool))))
 
+#-windows
 (defun request-from-recording-pool (stream)
   (dexador.connection-cache:push-connection "http://ownership.test" stream #'close)
   (dexador.backend.usocket:request
    "http://ownership.test/" :proxy nil :want-stream t
    :keep-alive t :use-connection-pool t))
 
+#-windows
 (deftest abandoned-request-closes-stream-abortively
   (dolist (keep-alive '(nil t))
     (let* ((original (make-condition 'abandoned-request))
@@ -1108,6 +1111,7 @@ whose car is the request log, newest first, as (connection-number . head)."
       (ok (equal (recording-closes stream) '(t)) "Abandoned transport is abort-closed once")
       (ok (not (open-stream-p stream)) "The abandoned transport is closed"))))
 
+#-windows
 (deftest abandoned-request-preserves-condition-when-close-fails
   (let* ((original (make-condition 'abandoned-request))
          (stream (make-instance 'recording-http-stream :fail-close t
@@ -1120,6 +1124,7 @@ whose car is the request log, newest first, as (connection-number . head)."
     (ok (eq caught original) "Cleanup failure must not replace the read condition")
     (ok (equal (recording-closes stream) '(t)) "Failing cleanup was abortive")))
 
+#-windows
 (deftest abandoned-request-preserves-throw-when-close-fails
   (let* ((stream (make-instance 'recording-http-stream :fail-close t
                                :on-read (lambda () (throw 'abandoned-request :escaped))))
@@ -1132,6 +1137,7 @@ whose car is the request log, newest first, as (connection-number . head)."
     (ok (eq result :escaped) "Cleanup failure must not replace THROW")
     (ok (equal (recording-closes stream) '(t)) "Failing cleanup was abortive")))
 
+#-windows
 (deftest pooled-stream-abort-close-does-not-repool
   (with-recording-pool
     (let* ((stream (make-instance 'recording-http-stream :input (recording-response)))
@@ -1148,6 +1154,7 @@ whose car is the request log, newest first, as (connection-number . head)."
       (ok (null (dexador.connection-cache:steal-connection "http://ownership.test"))
           "Aborted transport was not returned to the pool"))))
 
+#-windows
 (deftest pooled-stream-normal-close-reuses-transport
   (with-recording-pool
     (let* ((stream (make-instance 'recording-http-stream :input (recording-response)))
@@ -1161,6 +1168,7 @@ whose car is the request log, newest first, as (connection-number . head)."
           "The exact transport is available for reuse")
       (close stream :abort t))))
 
+#-windows
 (deftest pooled-stream-eof-returns-transport-once
   (with-recording-pool
     (let* ((stream (make-instance 'recording-http-stream :input (recording-response)))
@@ -1175,6 +1183,7 @@ whose car is the request log, newest first, as (connection-number . head)."
           "EOF and subsequent CLOSE do not duplicate pool entries")
       (close stream :abort t))))
 
+#-windows
 (deftest unpooled-response-stream-caller-ownership
   (dolist (keep-alive '(nil t))
     (let* ((stream (make-instance 'recording-http-stream :input (recording-response)))
@@ -1186,6 +1195,7 @@ whose car is the request log, newest first, as (connection-number . head)."
       (close body :abort t)
       (ok (equal (recording-closes stream) '(t))))))
 
+#-windows
 (deftest error-response-stream-caller-ownership
   (let* ((stream (make-instance 'recording-http-stream
                                :input (recording-response "abcdef" "404 Not Found")))
@@ -1209,6 +1219,7 @@ whose car is the request log, newest first, as (connection-number . head)."
            #\Return #\Newline location #\Return #\Newline #\Return #\Newline
            connection #\Return #\Newline #\Return #\Newline)))
 
+#-windows
 (deftest cross-origin-redirect-relinquishes-transferred-transport
   (dolist (target-fails '(nil t))
     (with-recording-pool
@@ -1235,6 +1246,7 @@ whose car is the request log, newest first, as (connection-number . head)."
               (close result :abort t))
           (close old :abort t))))))
 
+#-windows
 (deftest cross-origin-failed-transfer-retains-ownership
   (with-recording-pool
     (let* ((stream (make-instance 'recording-http-stream
@@ -1251,6 +1263,7 @@ whose car is the request log, newest first, as (connection-number . head)."
       (ok (null (dexador.connection-cache:steal-connection "http://ownership.test")))
       (ok (not (open-stream-p stream))))))
 
+#-windows
 (deftest conversion-failure-aborts-owned-transport
   (dolist (mode '(:error :throw))
     (dolist (keep-alive '(nil t))
@@ -1279,6 +1292,7 @@ whose car is the request log, newest first, as (connection-number . head)."
             (ok (not (open-stream-p stream)))
             (ok (null (dexador.connection-cache:steal-connection "http://ownership.test")))))))))
 
+#-windows
 (deftest handoff-controls-keep-transport-open
   (dolist (status '("200 OK" "400 Bad Request" "500 Internal Server Error"))
     (with-recording-pool
@@ -1293,6 +1307,7 @@ whose car is the request log, newest first, as (connection-number . head)."
         (close body :abort t)
         (ok (equal (recording-closes stream) '(t)))))))
 
+#-windows
 (deftest same-origin-method-redirect-preserves-single-owner
   (dolist (outcome '(:success :error :throw :http-error))
     (let* ((redirect (recording-redirect "/target"))
@@ -1330,6 +1345,7 @@ whose car is the request log, newest first, as (connection-number . head)."
            (ok (equal (recording-closes stream) '(t)) "Recursive failure disposes only once")
            (ok (not (open-stream-p stream)))))))))
 
+#-windows
 (deftest buffered-conversion-failure-discards-transport
   (with-recording-pool
     (let* ((bytes (babel:string-to-octets
@@ -1348,6 +1364,7 @@ whose car is the request log, newest first, as (connection-number . head)."
         (ok (not (open-stream-p stream)))
         (ok (null (dexador.connection-cache:steal-connection "http://ownership.test")))))))
 
+#-windows
 (deftest cross-origin-disabled-global-pool-disposes-transport
   (dolist (local-pooling '(nil t))
     (with-recording-pool
@@ -1421,6 +1438,7 @@ whose car is the request log, newest first, as (connection-number . head)."
   (let ((buf (make-array n :element-type '(unsigned-byte 8))))
     (babel:octets-to-string buf :end (read-sequence buf stream))))
 
+#-windows
 (defun chunked-body (wire &key (keep-alive t))
   (dexador.backend.usocket::convert-body
    wire nil nil nil t t nil keep-alive
@@ -1442,6 +1460,7 @@ whose car is the request log, newest first, as (connection-number . head)."
       (ok (listen body))
       (ok (equal "world" (read-string body 5)))
       (ok (not (listen body)) "false after END octets")))
+  #-windows
   (testing "chunked body"
     (let* ((crlf (format nil "~C~C" #\Return #\Newline))
            (wire (make-wire (format nil "5~Ahello~A" crlf crlf)))
@@ -1457,6 +1476,7 @@ whose car is the request log, newest first, as (connection-number . head)."
       (ok (not (listen* body)) "false at the last chunk")
       (ok (eql :eof (read-byte body nil :eof)))
       (ok (not (listen body)) "false at EOF")))
+  #-windows
   (testing "chunk-size line arriving octet by octet"
     (let* ((crlf (format nil "~C~C" #\Return #\Newline))
            (wire (make-wire (format nil "2~Ahi" crlf)))
@@ -1472,6 +1492,7 @@ whose car is the request log, newest first, as (connection-number . head)."
       (wire-send wire (format nil "123456789abcdef~A" crlf))
       (ok (equal "0123456789abcdef" (read-string body 16)) "no octet lost")
       (ok (not (listen* body)))))
+  #-windows
   (testing "chunk extensions"
     (let* ((crlf (format nil "~C~C" #\Return #\Newline))
            (wire (make-wire (format nil "2;a=b~Ahi~A3 ; c=\"d\"~Ayou~A" crlf crlf crlf crlf)))
@@ -1482,6 +1503,7 @@ whose car is the request log, newest first, as (connection-number . head)."
         (ok (listen* body))
         (ok (equal "you" (read-string body 3)))
         (ok (not (listen* body))))))
+  #-windows
   (testing "last chunk and trailers"
     (let* ((crlf (format nil "~C~C" #\Return #\Newline))
            (wire (make-wire (format nil "2~Ahi~A0~AX-Trailer: 1~A~A" crlf crlf crlf crlf crlf)))
@@ -1493,6 +1515,7 @@ whose car is the request log, newest first, as (connection-number . head)."
       (ok (= (wire-pos wire) (length (wire-octets wire))) "trailers were read")
       (ok (wire-closed wire) "ON-CLOSE-OR-EOF ran")
       (ok (not (listen body)))))
+  #-windows
   (testing "reads return the same octets with LISTEN as without"
     (let* ((crlf (format nil "~C~C" #\Return #\Newline))
            (chunks '("a" "0123456789abcdefg" "xyz"))
@@ -1555,6 +1578,7 @@ whose car is the request log, newest first, as (connection-number . head)."
       (ok (eql (char-code #\i) (read-byte body)))
       (ok (not (listen* body)) "only chunga's buffer is looked at")
       (ok (equal "yo" (read-string body 2)))))
+  #-windows
   (testing "chunked body without keep-alive"
     (let* ((crlf (format nil "~C~C" #\Return #\Newline))
            (wire (make-wire (format nil "2~Ahi~A" crlf crlf)))
@@ -1565,6 +1589,7 @@ whose car is the request log, newest first, as (connection-number . head)."
       (ok (eql :eof (read-byte body nil :eof)))
       (ok (wire-closed wire) "connection closed at EOF"))))
 
+#-windows
 (deftest keep-alive-stream-listen-socket
   ;; Two chunks in one write, then the server keeps the connection open.
   (call-with-raw-server
