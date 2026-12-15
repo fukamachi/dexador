@@ -315,9 +315,6 @@ whose car is the request log, newest first, as (connection-number . head)."
         (ok (equal (quri:uri-path uri) "/200"))))))
 
 (deftest cross-host-redirect-credential-stripping-tests
-  #+windows
-  (skip "Cross-host redirect credential tests use usocket backend only")
-  #-windows
   ;; Outer server: target that echoes back the Authorization header (or empty string)
   (testing-app ("cross-host redirect target")
       (lambda (env)
@@ -352,9 +349,6 @@ whose car is the request log, newest first, as (connection-number . head)."
               (ok (equal body "") "Authorization header must not reach the target"))))))))
 
 (deftest same-host-redirect-credential-preservation-tests
-  #+windows
-  (skip "Same-host redirect credential preservation tests use usocket backend only")
-  #-windows
   ;; Single server: /redirect-post returns 301 to /echo-auth; /echo-auth echoes Authorization header
   (testing-app ("same-host redirect credential preservation")
       (lambda (env)
@@ -540,9 +534,6 @@ whose car is the request log, newest first, as (connection-number . head)."
                    "0"))))))
 
 (deftest connection-closed-before-response-tests
-  #+windows
-  (skip "Skipped on Windows")
-  #-windows
   (testing "the server reads the request and closes the connection"
     (call-with-raw-server
      (lambda (head conn)
