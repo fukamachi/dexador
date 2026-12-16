@@ -195,7 +195,14 @@
 
             (send-request req content)
 
-            (receive-response req)
+            ;; WinHTTP reports a connection closed before any response as
+            ;; ERROR_WINHTTP_INVALID_SERVER_RESPONSE. Signal END-OF-FILE, as the
+            ;; usocket backend does.
+            (handler-bind ((winhttp::win-error
+                             (lambda (e)
+                               (when (= (winhttp::win-error-code e) 12152)
+                                 (error 'end-of-file :stream nil)))))
+              (receive-response req))
 
             (let ((status (query-status-code req))
                   (response-headers (query-headers* req)))
