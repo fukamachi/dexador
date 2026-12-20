@@ -550,6 +550,31 @@ whose car is the request log, newest first, as (connection-number . head)."
                              :use-connection-pool nil :keep-alive nil)
                     'end-of-file))))))
 
+(deftest body-delimited-by-connection-close
+  (loop for (name . body-lines) in '(("one line" "hello")
+                                     ("a blank line inside" "para 1" "" "para 2" "")
+                                     ("empty"))
+        for body = (format nil (format nil "~~{~~A~~^~C~C~~}" #\Return #\Newline) body-lines)
+        do (dolist (version '("HTTP/1.0" "HTTP/1.1"))
+             (testing (format nil "~A, ~A" version name)
+               (call-with-raw-server
+                (lambda (head conn)
+                  (declare (ignore head conn))
+                  (list (concatenate 'string
+                                     (crlf-text (format nil "~A 200 OK" version)
+                                                "Content-Type: text/plain")
+                                     body)
+                        :close))
+                (lambda (port log)
+                  (let ((dex:*use-connection-pool* t)
+                        (url (format nil "http://127.0.0.1:~D/" port)))
+                    (dex:clear-connection-pool)
+                    (ok (equal body (dex:get url)))
+                    (ok (equal body (dex:get url)))
+                    (ok (= 2 (length (car log))))
+                    #-windows
+                    (assert-pool-items-count-is 0))))))))
+
 (deftest using-cookies-tests
   (testing-app ("Using cookies")
       (lambda (env)
