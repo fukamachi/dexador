@@ -151,7 +151,7 @@
 (defvar +empty-body+
   (make-array 0 :element-type '(unsigned-byte 8)))
 
-(defun read-response (stream has-body collect-headers read-body)
+(defun read-response (stream has-body collect-headers read-body on-head)
   (let* ((http (make-http-response))
          body
          body-data
@@ -186,24 +186,30 @@
     (unless header-finished-p
       ;; The connection was closed before the end of the response head.
       (error 'end-of-file :stream stream))
+    (funcall on-head)
     (cond
       ((not read-body)
        (setq body stream))
       ((not has-body)
        (setq body +empty-body+))
-      ((and content-length (not transfer-encoding-p))
-       (let ((buf (make-array (etypecase content-length
-                                (integer content-length)
-                                (string (parse-integer content-length)))
-                              :element-type '(unsigned-byte 8))))
-         (read-sequence buf stream)
-         (setq body buf)))
+      ;; Before Content-Length: a 304 may carry the length of the body it
+      ;; does not send (RFC 9110 §8.6).
       ((let ((status (http-status http)))
          (or (= status 100)    ;; Continue
              (= status 101)    ;; Switching Protocols
              (= status 204)    ;; No Content
              (= status 304))) ;; Not Modified
        (setq body +empty-body+))
+      ((and content-length (not transfer-encoding-p))
+       (let ((buf (make-array (etypecase content-length
+                                (integer content-length)
+                                (string (parse-integer content-length)))
+                              :element-type '(unsigned-byte 8))))
+         ;; The connection closed before Content-Length octets: the body is
+         ;; incomplete (RFC 9112 §8), not padded with zeros.
+         (when (< (read-sequence buf stream) (length buf))
+           (error 'end-of-file :stream stream))
+         (setq body buf)))
       ((not (or content-length transfer-encoding-p))
        (setq body (read-until-eof stream))
        (close stream))
@@ -214,6 +220,9 @@
              until (or finishedp
                        (zerop (length buf)))
              finally
+                ;; The connection closed before the last chunk.
+                (unless finishedp
+                  (error 'end-of-file :stream stream))
                 (setq body (finish-output-buffer body-data)))))
     (values http
             body
@@ -268,6 +277,7 @@ keeping the auth scheme so the output is still useful for debugging."
     (boundary-line)))
 
 (defun convert-body (body content-encoding content-type content-length chunkedp force-binary force-string keep-alive-p on-close)
+  (declare (ignore keep-alive-p))
   (when (streamp body)
     (cond
       ;; Chunked bodies get a KEEP-ALIVE-CHUNKED-STREAM with or without
@@ -275,7 +285,11 @@ keeping the auth scheme so the output is still useful for debugging."
       ;; chunk header). Without keep-alive ON-CLOSE closes the connection.
       (chunkedp
        (setf body (make-keep-alive-stream body :chunked-stream t :on-close-or-eof on-close)))
-      ((and keep-alive-p content-length)
+      (content-length
+       ;; With or without keep-alive: the body ends after Content-Length
+       ;; octets, and a connection that closes before that signals
+       ;; END-OF-FILE (RFC 9112 §8). Without keep-alive ON-CLOSE closes
+       ;; the connection.
        (setf body (make-keep-alive-stream body :end content-length :on-close-or-eof on-close)))))
   (let ((body (decompress-body content-encoding body)))
     (if force-binary
@@ -760,7 +774,8 @@ names the Lisp condition)."
               start-reading
                 (multiple-value-bind (http body response-headers-data transfer-encoding-p)
                     (with-retrying
-                        (read-response stream (not (eq method :head)) verbose (not want-stream)))
+                        (read-response stream (not (eq method :head)) verbose (not want-stream)
+                                       (lambda () (setq reusing-stream-p nil))))
                   (let* ((status (http-status http))
                          (response-headers (http-headers http))
                          (content-length (gethash "content-length" response-headers))
@@ -871,7 +886,11 @@ names the Lisp condition)."
                            (body (convert-body body
                                                (gethash "content-encoding" response-headers)
                                                (gethash "content-type" response-headers)
-                                               content-length
+                                               ;; No body after a HEAD, 1xx, 204 or 304, whatever
+                                               ;; Content-Length says.
+                                               (if (or (eq method :head) (< status 200) (= status 204) (= status 304))
+                                                   (and content-length 0)
+                                                   content-length)
                                                transfer-encoding-p
                                                force-binary
                                                force-string
