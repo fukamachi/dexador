@@ -141,6 +141,13 @@
 
      eof)))
 
+(defun read-until-eof (stream)
+  (let ((chunk (make-array 4096 :element-type '(unsigned-byte 8))))
+    (with-fast-output (buf)
+      (loop for end = (read-sequence chunk stream)
+            do (fast-write-sequence chunk buf 0 end)
+            while (= end (length chunk))))))
+
 (defvar +empty-body+
   (make-array 0 :element-type '(unsigned-byte 8)))
 
@@ -197,6 +204,9 @@
              (= status 204)    ;; No Content
              (= status 304))) ;; Not Modified
        (setq body +empty-body+))
+      ((not (or content-length transfer-encoding-p))
+       (setq body (read-until-eof stream))
+       (close stream))
       (T
        (setq body-data (make-output-buffer))
        (loop for buf of-type octets = (read-until-crlf*2 stream)
@@ -534,9 +544,10 @@ names the Lisp condition)."
                            (equalp connection-header "keep-alive"))
                       (not (equalp connection-header "close")))))
            (return-stream-to-pool (stream uri)
-             (push-connection (format nil "~A://~A"
-                                      (uri-scheme uri)
-                                      (uri-authority uri)) stream #'close))
+             (when (open-stream-p stream)
+               (push-connection (format nil "~A://~A"
+                                        (uri-scheme uri)
+                                        (uri-authority uri)) stream #'close)))
            (return-stream-to-pool-or-close (stream connection-header uri)
              (if (and (not user-supplied-stream) use-connection-pool
                       dexador.connection-cache:*use-connection-pool*
