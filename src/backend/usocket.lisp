@@ -151,7 +151,7 @@
 (defvar +empty-body+
   (make-array 0 :element-type '(unsigned-byte 8)))
 
-(defun read-response (stream has-body collect-headers read-body)
+(defun read-response (stream has-body collect-headers read-body on-head)
   (let* ((http (make-http-response))
          body
          body-data
@@ -186,6 +186,7 @@
     (unless header-finished-p
       ;; The connection was closed before the end of the response head.
       (error 'end-of-file :stream stream))
+    (funcall on-head)
     (cond
       ((not read-body)
        (setq body stream))
@@ -773,7 +774,8 @@ names the Lisp condition)."
               start-reading
                 (multiple-value-bind (http body response-headers-data transfer-encoding-p)
                     (with-retrying
-                        (read-response stream (not (eq method :head)) verbose (not want-stream)))
+                        (read-response stream (not (eq method :head)) verbose (not want-stream)
+                                       (lambda () (setq reusing-stream-p nil))))
                   (let* ((status (http-status http))
                          (response-headers (http-headers http))
                          (content-length (gethash "content-length" response-headers))

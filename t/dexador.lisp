@@ -44,6 +44,13 @@
              (when (equal tail '(13 10 13 10))
                (return (get-output-stream-string out))))))
 
+(defun skip-request-body (head stream)
+  "Read and drop the body of a request with a Content-Length."
+  (let ((start (search "content-length:" head :test #'char-equal)))
+    (when start
+      (loop repeat (parse-integer head :start (+ start 15) :junk-allowed t)
+            do (read-byte stream nil nil)))))
+
 (defun call-with-raw-server (respond fn)
   "Run a loopback server. RESPOND is called with each request head and the
 connection number, and returns a response string, :SILENT (say nothing
@@ -71,6 +78,7 @@ whose car is the request log, newest first, as (connection-number . head)."
                               (loop for head = (read-request-head s)
                                     while head
                                     do (push (cons conn head) (car log))
+                                       (skip-request-body head s)
                                        (let ((answer (funcall respond head conn)))
                                          (case answer
                                            (:silent (sleep 3) (return))
@@ -1713,3 +1721,62 @@ whose car is the request log, newest first, as (connection-number . head)."
       (ok (equalp #() (short-body-result response :keep-alive nil :use-connection-pool nil)))
       (ok (equalp #() (short-body-result response :want-stream t :keep-alive nil
                                                   :use-connection-pool nil))))))
+
+(defun short-body-on-a-pooled-connection (response)
+  "GET / (a complete keep-alive response, so the connection is pooled), then
+   POST / on that connection; the server answers RESPONSE to the POST and
+   closes. Returns the POST's result or condition, and the connections the
+   POST was received on."
+  (call-with-raw-server
+   (lambda (head conn)
+     (declare (ignore conn))
+     (if (eql 0 (search "POST" head))
+         (list response :close)
+         (concatenate 'string (crlf-text "HTTP/1.1 200 OK" "Content-Length: 2") "ok")))
+   (lambda (port log)
+     (let ((dex:*connection-pool* (dex:make-connection-pool))
+           (url (format nil "http://127.0.0.1:~D/" port)))
+       (dex:get url)
+       (values (handler-case (dex:post url :content "x" :force-binary t)
+                 (error (e) e))
+               (loop for (conn . head) in (car log)
+                     when (eql 0 (search "POST" head))
+                       collect conn))))))
+
+(deftest short-body-on-a-pooled-connection-is-not-resent
+  #+windows
+  (skip "Windows: WinHTTP backend")
+  #-windows
+  (let ((length-keep-alive (concatenate 'string
+                                        (crlf-text "HTTP/1.1 200 OK" "Content-Length: 100")
+                                        "0123456789"))
+        (chunked (format nil "~Aa~C~C0123456789~C~C64~C~C0123"
+                         (crlf-text "HTTP/1.1 200 OK" "Transfer-Encoding: chunked")
+                         #\Return #\Newline #\Return #\Newline #\Return #\Newline)))
+    (loop for (name response) in `(("Content-Length" ,length-keep-alive)
+                                   ("chunked" ,chunked))
+          do (testing (format nil "~A: the server answered, then closed before the end of the body" name)
+               (multiple-value-bind (result posts) (short-body-on-a-pooled-connection response)
+                 (ok (typep result 'end-of-file) (format nil "~A: ~A" (type-of result) result))
+                 (ok (equal '(1) posts)
+                     (format nil "POST received on connection(s) ~S" posts)))))))
+
+(deftest stale-pooled-connection-is-retried
+  #+windows
+  (skip "Windows: WinHTTP backend")
+  #-windows
+  (testing "the server closes a pooled connection before the response head: one retry"
+    (call-with-raw-server
+     (lambda (head conn)
+       (if (and (= conn 1) (search "/second" head))
+           :close
+           (concatenate 'string (crlf-text "HTTP/1.1 200 OK" "Content-Length: 2") "ok")))
+     (lambda (port log)
+       (let ((dex:*connection-pool* (dex:make-connection-pool))
+             (base (format nil "http://127.0.0.1:~D" port)))
+         (ok (equal "ok" (dex:get (format nil "~A/" base) :force-string t)))
+         (ok (equal "ok" (dex:get (format nil "~A/second" base) :force-string t)))
+         (ok (equal '(2 1) (loop for (conn . head) in (car log)
+                                 when (search "/second" head)
+                                   collect conn))
+             "/second went out on the pooled connection, then on a new one"))))))
