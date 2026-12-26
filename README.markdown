@@ -224,7 +224,10 @@ You can connect via SOCKS5 proxy.
 
 You can set the default proxy by setting
 ```dex:*default-proxy*```
-which defaults to the value of the environment variable HTTPS_PROXY or HTTP_PROXY
+which defaults to the value of the environment variable HTTPS_PROXY or HTTP_PROXY.
+A saved image reads the variables again when it starts (on implementations other than SBCL, only an executable built with UIOP or ASDF).
+
+To use no proxy, set it to `NIL` in the main function of your program, or pass `:proxy nil`.
 
 ## Functions
 
