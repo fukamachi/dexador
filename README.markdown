@@ -180,6 +180,13 @@ You can overwrite the default User-Agent header by simply specifying "User-Agent
 
 Dexador reuses a connection by default. As it skips a TCP handshake, it would be much faster when you send requests to the same host continuously.
 
+A server may have closed a connection Dexador reuses. When a request fails on such a connection before the response arrives, Dexador sends it again on a new connection only if its method is idempotent (GET, HEAD, OPTIONS, TRACE, PUT, DELETE). For other methods such as POST, the server may already have applied the request, so the error is signalled. Use the `retry-request` restart when it is safe to send it again. A retry may take another connection from the pool that the server has closed too, so allow more than one:
+
+```common-lisp
+(handler-bind ((end-of-file (dex:retry-request 3 :interval 0)))
+  (dex:post "http://lisp.org/" :content "x"))
+```
+
 ### Handling unexpected HTTP status code
 
 Dexador signals a condition `http-request-failed` when the server returned 4xx or 5xx status code.
