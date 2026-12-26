@@ -1780,3 +1780,74 @@ whose car is the request log, newest first, as (connection-number . head)."
                                  when (search "/second" head)
                                    collect conn))
              "/second went out on the pooled connection, then on a new one"))))))
+
+(defun request-on-a-stale-connection (method &key content retry)
+  "GET / (the connection is pooled), then METHOD /second: the server reads
+   it on connection 1 and closes without answering; any other connection
+   answers 200. With RETRY, the caller's handler invokes RETRY-REQUEST once.
+   Returns the result or condition of the second request, and the
+   connections /second was received on, oldest first."
+  (call-with-raw-server
+   (lambda (head conn)
+     (if (and (= conn 1) (search "/second" head))
+         :close
+         (concatenate 'string (crlf-text "HTTP/1.1 200 OK" "Content-Length: 2") "ok")))
+   (lambda (port log)
+     (let ((dex:*connection-pool* (dex:make-connection-pool))
+           (base (format nil "http://127.0.0.1:~D" port)))
+       (dex:get (format nil "~A/" base))
+       (values (handler-case
+                   (handler-bind ((error (if retry
+                                             (dex:retry-request 1 :interval 0)
+                                             #'identity)))
+                     (dex:request (format nil "~A/second" base)
+                                  :method method :content content :force-string t))
+                 (error (e) e))
+               (reverse (loop for (conn . head) in (car log)
+                              when (search "/second" head)
+                                collect conn)))))))
+
+(deftest only-idempotent-methods-are-retried
+  #+windows
+  (skip "Windows: WinHTTP backend")
+  #-windows
+  (progn
+    (loop for method in '(:post :patch)
+          do (testing (format nil "~A on a stale pooled connection is not sent again" method)
+               (multiple-value-bind (result conns)
+                   (request-on-a-stale-connection method :content "x")
+                 (ok (typep result 'end-of-file) (format nil "~A: ~A" (type-of result) result))
+                 (ok (equal '(1) conns)
+                     (format nil "~A received on connection(s) ~S" method conns)))))
+    (loop for (method . args) in '((:put :content "x") (:delete) (:options))
+          do (testing (format nil "~A on a stale pooled connection is sent again" method)
+               (multiple-value-bind (result conns)
+                   (apply #'request-on-a-stale-connection method args)
+                 (ok (not (typep result 'error)) (format nil "~A: ~A" (type-of result) result))
+                 (ok (equal '(1 2) conns)
+                     (format nil "~A received on connection(s) ~S" method conns)))))
+    (testing "POST is sent again when the caller invokes RETRY-REQUEST"
+      (multiple-value-bind (result conns)
+          (request-on-a-stale-connection :post :content "x" :retry t)
+        (ok (equal "ok" result) (format nil "~S" result))
+        (ok (equal '(1 2) conns)
+            (format nil "POST received on connection(s) ~S" conns))))
+    (testing "POST on a stale stream given with :stream is not sent again"
+      (call-with-raw-server
+       (lambda (head conn)
+         (if (and (= conn 1) (search "/second" head))
+             :close
+             (concatenate 'string (crlf-text "HTTP/1.1 200 OK" "Content-Length: 2") "ok")))
+       (lambda (port log)
+         (let* ((base (format nil "http://127.0.0.1:~D" port))
+                (stream (nth-value 4 (dex:get (format nil "~A/" base)
+                                              :use-connection-pool nil)))
+                (result (handler-case (dex:post (format nil "~A/second" base)
+                                                :content "x" :stream stream
+                                                :use-connection-pool nil)
+                          (error (e) e))))
+           (ok (typep result 'end-of-file) (format nil "~A: ~A" (type-of result) result))
+           (ok (equal '(1) (loop for (conn . head) in (car log)
+                                 when (search "/second" head)
+                                   collect conn))
+               "POST received once, on the given stream")))))))
