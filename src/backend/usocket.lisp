@@ -338,6 +338,12 @@ names the Lisp condition)."
              (search "TIMEOUT in the Lisp BIO" text :test #'char-equal)
              t))))
 
+(defun idempotent-method-p (method)
+  "True when METHOD is idempotent (RFC 9110 section 9.2.2), so a request that
+failed can be sent again automatically."
+  (and (member method '(:get :head :options :trace :put :delete) :test #'eq)
+       t))
+
 (defun make-connect-stream (uri version stream &optional proxy-auth)
   (let ((header (with-fast-output (buffer)
                   (write-connect-header uri version buffer proxy-auth))))
@@ -725,10 +731,14 @@ names the Lisp condition)."
                                              ;; This solves https://github.com/fukamachi/dexador/issues/137 issue.
                                              (not http-request-failed))
                                          (lambda (e)
-                                           (if (read-timeout-condition-p e)
+                                           (if (or (read-timeout-condition-p e)
+                                                   (not (idempotent-method-p method)))
                                                ;; A read timeout means a slow server, not a stale
                                                ;; keep-alive connection: resending would double
                                                ;; both the wait and the request.
+                                               ;; The server may have applied a request that is
+                                               ;; not idempotent: only the caller knows whether
+                                               ;; it is safe to send it again (RETRY-REQUEST).
                                                (when (open-stream-p stream)
                                                  (close stream :abort t)
                                                  (setf stream nil))
