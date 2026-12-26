@@ -318,7 +318,7 @@ when the image starts. With SET, the user changed *DEFAULT-PROXY* in between."
       (ok (null (default-proxy-after-image-restore build run :set nil))
           "NIL still means no proxy")
       (ok (equal build (default-proxy-after-image-restore
-                        nil run :set (copy-seq build)))))
+                        build run :set (copy-seq build)))))
     (testing "known limit: NIL set when the environment gave NIL is read again"
       (ok (equal run (default-proxy-after-image-restore nil run :set nil))))))
 

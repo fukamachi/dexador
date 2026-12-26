@@ -225,17 +225,9 @@ You can connect via SOCKS5 proxy.
 You can set the default proxy by setting
 ```dex:*default-proxy*```
 which defaults to the value of the environment variable HTTPS_PROXY or HTTP_PROXY.
+A saved image reads the variables again when it starts (on implementations other than SBCL, only an executable built with UIOP or ASDF).
 
-An empty variable means no proxy, and `HTTP_PROXY` is ignored in a CGI program (when `REQUEST_METHOD` is set).
-
-The variables are read when Dexador is loaded. They are read again when a saved image starts:
-
-- on SBCL, in any saved core or executable;
-- on other implementations, in an executable built with UIOP or ASDF (`uiop:dump-image`, `program-op`).
-
-A value you set in `dex:*default-proxy*` before saving the image is kept. There is one exception: if the variables were not set when the image was built and you set `dex:*default-proxy*` to `NIL` before saving it, the variables are still read at start. To make sure no proxy is used, set it to `NIL` when the program starts (for example in its main function) or pass `:proxy nil`.
-
-Setting the variables inside a running Lisp has no effect.
+To use no proxy, set it to `NIL` in the main function of your program, or pass `:proxy nil`.
 
 ## Functions
 
