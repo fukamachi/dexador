@@ -33,10 +33,42 @@
 (defvar *default-read-timeout* 10)
 (defvar *verbose* nil)
 (defvar *not-verify-ssl* nil)
-(defvar *default-proxy* (or #-windows (uiop:getenv "HTTPS_PROXY")
-                            #-windows (uiop:getenv "HTTP_PROXY"))
+(defun proxy-from-environment ()
+  (flet ((env (name)
+           ;; A variable set to the empty string means no proxy.
+           (let ((value (uiop:getenv name)))
+             (and value (plusp (length value)) value))))
+    (declare (ignorable #'env))
+    (or #-windows (env "HTTPS_PROXY")
+        ;; A CGI server sets HTTP_PROXY from the Proxy header of a request
+        ;; ("httpoxy"), so it is not trusted in a CGI program.
+        #-windows (and (not (env "REQUEST_METHOD"))
+                       (env "HTTP_PROXY")))))
+
+(defvar *proxy-from-environment* (proxy-from-environment)
+  "The value *DEFAULT-PROXY* last got from the environment.")
+
+(defvar *default-proxy* *proxy-from-environment*
   "If specified will be used as the default value of PROXY in calls to dexador.  Defaults to
- the value of the environment variable HTTPS_PROXY or HTTP_PROXY if not on Windows.")
+ the value of the environment variable HTTPS_PROXY or HTTP_PROXY if not on Windows.
+ A saved image reads the variables again when it starts, unless the value was changed
+ before the image was saved.")
+
+(defun restore-default-proxy ()
+  "Read the proxy from the environment again when a saved image starts.
+A value the user set is kept: only the one that came from the environment
+is replaced. A NIL set before the image was saved cannot be told from a
+NIL that came from an environment without the variables, and is replaced."
+  (when (eq *default-proxy* *proxy-from-environment*)
+    (setf *proxy-from-environment* (proxy-from-environment)
+          *default-proxy* *proxy-from-environment*)))
+
+;; Executables built with UIOP or ASDF (UIOP:DUMP-IMAGE, PROGRAM-OP).
+(uiop:register-image-restore-hook 'restore-default-proxy nil)
+;; UIOP does not run its hooks in an image saved with SAVE-LISP-AND-DIE, or
+;; in a core that is not executable.
+#+sbcl
+(pushnew 'restore-default-proxy sb-ext:*init-hooks*)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defvar *speedy-declaration* '(declare (optimize (speed 3) (safety 0) (space 0) (compilation-speed 0))))
