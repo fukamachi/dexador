@@ -252,6 +252,76 @@ whose car is the request log, newest first, as (connection-number . head)."
             (declare (ignore body))
             (ok (eql code 200)))))))
 
+(defun proxy-from-environment-with (&rest variables)
+  "What dexador reads from the environment when HTTPS_PROXY, HTTP_PROXY and
+REQUEST_METHOD have the values in the plist VARIABLES (empty when not given)."
+  (let* ((names '("HTTPS_PROXY" "HTTP_PROXY" "REQUEST_METHOD"))
+         (saved (mapcar #'uiop:getenv names)))
+    (unwind-protect
+         (progn
+           (dolist (name names)
+             (setf (uiop:getenv name)
+                   (or (getf variables (intern name :keyword)) "")))
+           (dexador.util::proxy-from-environment))
+      (loop for name in names
+            for value in saved
+            do (setf (uiop:getenv name) (or value ""))))))
+
+(deftest proxy-from-environment
+  #+windows
+  (skip "Skipped proxy tests on Windows")
+  #-windows
+  (let ((https "http://https.example:3128")
+        (http "http://http.example:3128"))
+    (testing "HTTPS_PROXY comes first, then HTTP_PROXY"
+      (ok (equal https (proxy-from-environment-with :https_proxy https :http_proxy http)))
+      (ok (equal http (proxy-from-environment-with :http_proxy http)))
+      (ok (null (proxy-from-environment-with))))
+    (testing "an empty variable means no proxy"
+      (ok (equal http (proxy-from-environment-with :https_proxy "" :http_proxy http)))
+      (ok (null (proxy-from-environment-with :https_proxy "" :http_proxy ""))))
+    (testing "HTTP_PROXY is ignored in a CGI program"
+      (ok (null (proxy-from-environment-with :http_proxy http :request_method "GET")))
+      (ok (equal https (proxy-from-environment-with :https_proxy https :http_proxy http
+                                                    :request_method "GET"))))))
+
+(defun default-proxy-after-image-restore (at-load at-start &key (set nil setp))
+  "The value of *DEFAULT-PROXY* after the image restore hook ran. AT-LOAD is
+what the environment gave when dexador was loaded and AT-START what it gives
+when the image starts. With SET, the user changed *DEFAULT-PROXY* in between."
+  (let* ((dexador.util::*proxy-from-environment* at-load)
+         (dexador.util:*default-proxy* (if setp set at-load))
+         (original (fdefinition 'dexador.util::proxy-from-environment)))
+    (unwind-protect
+         (progn
+           (setf (fdefinition 'dexador.util::proxy-from-environment)
+                 (lambda () at-start))
+           (dexador.util::restore-default-proxy)
+           dexador.util:*default-proxy*)
+      (setf (fdefinition 'dexador.util::proxy-from-environment) original))))
+
+(deftest default-proxy-on-image-restore
+  (let ((build "http://build.example:3128")
+        (run "http://run.example:3128"))
+    (testing "the hook is registered"
+      (ok (member 'dexador.util::restore-default-proxy uiop:*image-restore-hook*))
+      #+sbcl
+      (ok (member 'dexador.util::restore-default-proxy sb-ext:*init-hooks*)))
+    (testing "a value that came from the environment is read again"
+      (ok (equal run (default-proxy-after-image-restore nil run)))
+      (ok (equal run (default-proxy-after-image-restore build run)))
+      (ok (null (default-proxy-after-image-restore build nil))))
+    (testing "a value the user set is kept"
+      (ok (equal "http://mine.example:8080"
+                 (default-proxy-after-image-restore build run
+                                                    :set "http://mine.example:8080")))
+      (ok (null (default-proxy-after-image-restore build run :set nil))
+          "NIL still means no proxy")
+      (ok (equal build (default-proxy-after-image-restore
+                        nil run :set (copy-seq build)))))
+    (testing "known limit: NIL set when the environment gave NIL is read again"
+      (ok (equal run (default-proxy-after-image-restore nil run :set nil))))))
+
 (deftest proxy-connect-refused-tests
   #+windows
   (skip "Skipped proxy tests on Windows")
