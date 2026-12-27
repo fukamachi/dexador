@@ -38,7 +38,7 @@
 (declaim (notinline proxy-from-environment))
 (defun proxy-from-environment ()
   (flet ((env (name)
-           ;; A variable set to the empty string means no proxy.
+           ;; A variable set to the empty string is treated as not set.
            (let ((value (uiop:getenv name)))
              (and value (plusp (length value)) value))))
     (declare (ignorable #'env))
@@ -54,7 +54,7 @@
 (defvar *default-proxy* *proxy-from-environment*
   "If specified will be used as the default value of PROXY in calls to dexador.  Defaults to
  the value of the environment variable HTTPS_PROXY or HTTP_PROXY if not on Windows.
- An empty variable means no proxy, and HTTP_PROXY is ignored in a CGI program.
+ An empty variable is treated as not set, and HTTP_PROXY is ignored in a CGI program.
  A saved image reads the variables again when it starts, unless the value was changed
  before the image was saved. On implementations other than SBCL, only an executable
  built with UIOP or ASDF does.")

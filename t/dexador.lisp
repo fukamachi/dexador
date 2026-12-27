@@ -277,7 +277,7 @@ REQUEST_METHOD have the values in the plist VARIABLES (empty when not given)."
       (ok (equal https (proxy-from-environment-with :https_proxy https :http_proxy http)))
       (ok (equal http (proxy-from-environment-with :http_proxy http)))
       (ok (null (proxy-from-environment-with))))
-    (testing "an empty variable means no proxy"
+    (testing "an empty variable is treated as not set"
       (ok (equal http (proxy-from-environment-with :https_proxy "" :http_proxy http)))
       (ok (null (proxy-from-environment-with :https_proxy "" :http_proxy ""))))
     (testing "HTTP_PROXY is ignored in a CGI program"
