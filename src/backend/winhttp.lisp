@@ -39,6 +39,7 @@
 (defconstant +WINHTTP_OPTION_DISABLE_FEATURE+ 63)
 (defconstant +WINHTTP_DISABLE_COOKIES+    #x00000001)
 (defconstant +WINHTTP_DISABLE_REDIRECTS+  #x00000002)
+(defconstant +WINHTTP_DISABLE_AUTHENTICATION+ #x00000004)
 (defconstant +WINHTTP_DISABLE_KEEP_ALIVE+ #x00000008)
 
 (defconstant +WINHTTP_OPTION_PROXY+ 38)
@@ -101,6 +102,9 @@
         (:medium +WINHTTP_AUTOLOGON_SECURITY_LEVEL_MEDIUM+)
         (:low +WINHTTP_AUTOLOGON_SECURITY_LEVEL_LOW+)
         (:high +WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH+))))
+
+(defun default-credentials-allowed-p ()
+  (/= (autologon-policy-value) +WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH+))
 
 (defun set-request-credentials (req target scheme user pass)
   "WinHttpSetCredentials wrapper. A NULL USER answers Negotiate/NTLM challenges
@@ -204,7 +208,7 @@ back to single sign-on when *USE-DEFAULT-CREDENTIALS* is true."
           (creds
            (set-request-credentials req target scheme (car creds) (cdr creds))
            t)
-          ((and *use-default-credentials* (member scheme '(:negotiate :ntlm)))
+          ((and (default-credentials-allowed-p) (member scheme '(:negotiate :ntlm)))
            (set-request-credentials req target scheme nil nil)
            t))))))
 
@@ -385,7 +389,16 @@ back to single sign-on when *USE-DEFAULT-CREDENTIALS* is true."
                         +WINHTTP_OPTION_DISABLE_FEATURE+
                         (logior +WINHTTP_DISABLE_COOKIES+
                                 +WINHTTP_DISABLE_REDIRECTS+
-                                (if keep-alive 0 +WINHTTP_DISABLE_KEEP_ALIVE+)))
+                                (if keep-alive 0 +WINHTTP_DISABLE_KEEP_ALIVE+)
+                                ;; The :HIGH policy does not stop WinHTTP from logging on
+                                ;; to loopback hosts by itself. Turn its authentication off,
+                                ;; unless there are explicit credentials, which need it.
+                                (if (or (default-credentials-allowed-p)
+                                        basic-auth
+                                        (quri:uri-userinfo uri)
+                                        (and proxy-uri (quri:uri-userinfo proxy-uri)))
+                                    0
+                                    +WINHTTP_DISABLE_AUTHENTICATION+)))
 
             ;; Control single sign-on. Default *winhttp-autologon-policy* is
             ;; :MEDIUM (intranet only). :LOW would send credentials to any host.

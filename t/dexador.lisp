@@ -336,11 +336,12 @@ The winhttp backend is covered by dexador-integration-test instead."
                        (fail "Expected HTTP-REQUEST-UNAUTHORIZED"))
               (dex:http-request-unauthorized (e)
                 (ok (eql (dex:response-status e) 401)))))
-          ;; The handshake never completes: the server never sees a Type 3.
-          ;; (WinHTTP still auto-emits a Type 1 for loopback/IP hosts, where the
-          ;; autologon HIGH policy is documented not to take effect, so we can't
-          ;; assert the server saw nothing at all.)
-          (ok (not (member 3 (dexador-test.ntlm:ntlm-server-message-types server)))))))))
+          (ok (null (dexador-test.ntlm:ntlm-server-message-types server)))))
+      (testing "so does the :high policy"
+        (dexador-test.ntlm:with-ntlm-server (server)
+          (let ((dex:*winhttp-autologon-policy* :high))
+            (ok (signals (dex:get (url server)) 'dex:http-request-unauthorized)))
+          (ok (null (dexador-test.ntlm:ntlm-server-message-types server))))))))
 
 (deftest proxy-resolution-tests
   (testing "single environment proxy remains a fallback for both schemes"

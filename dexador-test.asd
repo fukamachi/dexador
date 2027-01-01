@@ -6,11 +6,10 @@
 (defsystem "dexador-test"
   :author "Eitaro Fukamachi"
   :license "MIT"
-  :defsystem-depends-on ("trivial-features")
   :depends-on ("dexador"
                ;; usocket backend on Windows: the unit proxy tests target
                ;; loopback origins, which WinHTTP never proxies.
-               (:feature :windows "dexador-usocket")
+               (:feature :os-windows "dexador-usocket")
                "rove"
                "lack-request"
                "clack-test"
