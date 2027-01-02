@@ -964,6 +964,41 @@ when the image starts. With SET, the user changed *DEFAULT-PROXY* in between."
                "/slow went out on the pooled connection")
            (ok (= 1 slow) (format nil "/slow sent ~D time(s)" slow))))))))
 
+(deftest https-read-timeout
+  #+(or windows dexador-no-ssl)
+  (skip "Skipped on Windows or without SSL")
+  #-(or windows dexador-no-ssl)
+  (testing "HTTPS honors :read-timeout when the peer stalls"
+    (let* ((listener (usocket:socket-listen "127.0.0.1" 0 :reuse-address t :element-type '(unsigned-byte 8)))
+           (port (usocket:get-local-port listener))
+           (done nil)
+           (server (bt:make-thread
+                    (lambda ()
+                      (let ((client (ignore-errors (usocket:socket-accept listener))))
+                        (when client
+                          (unwind-protect
+                               (loop until done do (sleep 0.05))
+                            (ignore-errors (usocket:socket-close client))))))
+                    :name "dexador-test-stalling-tls-peer")))
+      (unwind-protect
+           (let* ((start (get-internal-real-time))
+                  (c (handler-case
+                         (dex:get (format nil "https://127.0.0.1:~D/" port)
+                                  :insecure t
+                                  :read-timeout 1
+                                  :use-connection-pool nil)
+                       (error (e) e)))
+                  (secs (/ (- (get-internal-real-time) start)
+                           internal-time-units-per-second)))
+             (ok (typep c 'error) (format nil "~A" (type-of c)))
+             (ok (< secs 2.5) (format nil "after ~,2F s" secs))
+             #+sbcl
+             (ok (eq cl+ssl:*default-unwrap-stream-p* t)
+                 "global cl+ssl:*default-unwrap-stream-p* is unchanged"))
+        (setf done t)
+        (ignore-errors (usocket:socket-close listener))
+        (ignore-errors (bt:join-thread server))))))
+
 (deftest deflate-compression-tests
   (testing-app ("deflate compression")
       (lambda (env)

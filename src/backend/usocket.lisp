@@ -439,7 +439,8 @@ names the Lisp condition)."
           (t
            (fail 'dexador.error:socks5-proxy-request-failed :reason "Unknown address")))))))
 
-(defun make-ssl-stream (stream ca-path ssl-key-file ssl-cert-file ssl-key-password hostname insecure)
+(defun make-ssl-stream (stream ca-path ssl-key-file ssl-cert-file ssl-key-password hostname insecure &optional read-timeout)
+  (declare (ignorable read-timeout))
   #+dexador-no-ssl
   (error "SSL not supported. Remove :dexador-no-ssl from *features* to enable SSL.")
   #-dexador-no-ssl
@@ -463,6 +464,10 @@ names the Lisp condition)."
         (cl+ssl:make-ssl-client-stream stream
                                        :hostname hostname
                                        :verify (not insecure)
+                                       #+sbcl :unwrap-stream-p
+                                       #+sbcl (if read-timeout
+                                                  nil
+                                                  cl+ssl:*default-unwrap-stream-p*)
                                        :key ssl-key-file
                                        :certificate (and (not ssl-cert-pem-p)
                                                          ssl-cert-file)
@@ -529,7 +534,7 @@ names the Lisp condition)."
                             (setq stream
                                   (make-ssl-stream (if (http-proxy-p proxy-uri)
                                                        (make-connect-stream uri version stream (make-proxy-authorization con-uri))
-                                                       stream) ca-path ssl-key-file ssl-cert-file ssl-key-password (uri-host uri) insecure)))
+                                                       stream) ca-path ssl-key-file ssl-cert-file ssl-key-password (uri-host uri) insecure read-timeout)))
                           (setq success t)
                           stream)
                      (unless success (close stream :abort t))))
